@@ -1,0 +1,14 @@
+{
+  "clients": [
+    {
+      "name": "linux-pc",
+      "owner": "filiplivancic@gmail.com",
+      "ip": "10.8.0.2"
+    },
+    {
+      "name": "filip-phone",
+      "owner": "filiplivancic@gmail.com",
+      "ip": "10.8.0.3"
+    }
+  ]
+}

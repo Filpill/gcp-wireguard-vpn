@@ -1,0 +1,122 @@
+#!/bin/bash
+# WireGuard server bootstrap. Rendered by Terraform (templatefile) and run by
+# the GCE guest agent on every boot. Idempotent: keys are generated once and
+# persisted under /etc/wireguard/keys; configs are rebuilt from them each run.
+set -euo pipefail
+
+WG_PORT="${wg_port}"
+WG_SUBNET="${wg_subnet}"
+PUBLIC_IP="${public_ip}"
+CLIENT_DNS="${client_dns}"
+CLIENTS="${clients}"
+PROJECT_ID="${project_id}"
+MTU=1380 # GCE MTU 1460 minus WireGuard overhead
+
+WG_DIR=/etc/wireguard
+KEY_DIR=$WG_DIR/keys
+CLIENT_DIR=$WG_DIR/clients
+NET=$(echo "$WG_SUBNET" | cut -d/ -f1 | cut -d. -f1-3) # e.g. 10.8.0
+
+if ! command -v wg >/dev/null || ! command -v qrencode >/dev/null; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y wireguard wireguard-tools qrencode iptables unattended-upgrades
+fi
+
+echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-wireguard.conf
+sysctl -p /etc/sysctl.d/99-wireguard.conf
+
+umask 077
+mkdir -p "$KEY_DIR" "$CLIENT_DIR"
+
+genkey() {
+  if [ ! -s "$KEY_DIR/$1.key" ]; then
+    wg genkey > "$KEY_DIR/$1.key"
+    wg pubkey < "$KEY_DIR/$1.key" > "$KEY_DIR/$1.pub"
+  fi
+  if [ "$1" != server ] && [ ! -s "$KEY_DIR/$1.psk" ]; then
+    wg genpsk > "$KEY_DIR/$1.psk"
+  fi
+}
+
+genkey server
+SERVER_PUB=$(cat "$KEY_DIR/server.pub")
+IFACE=$(ip -4 route show default | awk '{print $5; exit}')
+
+cat > "$WG_DIR/wg0.conf.new" <<CONF
+[Interface]
+Address = $NET.1/24
+ListenPort = $WG_PORT
+PrivateKey = $(cat "$KEY_DIR/server.key")
+MTU = $MTU
+PostUp = iptables -t nat -A POSTROUTING -s $WG_SUBNET -o $IFACE -j MASQUERADE; iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+PostDown = iptables -t nat -D POSTROUTING -s $WG_SUBNET -o $IFACE -j MASQUERADE; iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+CONF
+
+rm -f "$CLIENT_DIR"/*.conf
+NAMES=""
+# Each line: "<name> <tunnel ip>". Every device's keys are generated here.
+while read -r c ip; do
+  [ -n "$c" ] || continue
+  NAMES="$NAMES $c"
+  genkey "$c"
+  pub=$(cat "$KEY_DIR/$c.pub")
+  priv=$(cat "$KEY_DIR/$c.key")
+
+  cat >> "$WG_DIR/wg0.conf.new" <<CONF
+
+# $c
+[Peer]
+PublicKey = $pub
+PresharedKey = $(cat "$KEY_DIR/$c.psk")
+AllowedIPs = $ip/32
+CONF
+
+  cat > "$CLIENT_DIR/$c.conf" <<CONF
+[Interface]
+PrivateKey = $priv
+# The IPv6 ULA only exists so clients route IPv6 into the tunnel, where it is
+# dropped (the server has no IPv6). Without it some clients (e.g. NetworkManager)
+# send IPv6 outside the VPN and leak the real address.
+Address = $ip/32, fd08:8::$${ip##*.}/128
+DNS = $CLIENT_DNS
+MTU = $MTU
+
+[Peer]
+PublicKey = $SERVER_PUB
+PresharedKey = $(cat "$KEY_DIR/$c.psk")
+Endpoint = $PUBLIC_IP:$WG_PORT
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+CONF
+done <<< "$CLIENTS"
+
+mv "$WG_DIR/wg0.conf.new" "$WG_DIR/wg0.conf"
+
+systemctl enable wg-quick@wg0
+if systemctl is-active --quiet wg-quick@wg0; then
+  wg syncconf wg0 <(wg-quick strip wg0)
+else
+  systemctl start wg-quick@wg0
+fi
+
+# Publish client configs to Secret Manager (secret wg-client-<name>, created by
+# Terraform) so the SSO portal can serve them. Only uploads when a config
+# changed, and destroys older versions so only one stays active.
+UPLOAD_DIR=$WG_DIR/uploaded
+mkdir -p "$UPLOAD_DIR"
+for c in $NAMES; do
+  sum=$(sha256sum "$CLIENT_DIR/$c.conf" | cut -d' ' -f1)
+  [ "$(cat "$UPLOAD_DIR/$c.sha" 2>/dev/null)" = "$sum" ] && continue
+  secret="wg-client-$c"
+  if gcloud secrets versions add "$secret" --project "$PROJECT_ID" --data-file="$CLIENT_DIR/$c.conf" --quiet; then
+    gcloud secrets versions list "$secret" --project "$PROJECT_ID" --filter='state=ENABLED' \
+      --sort-by='~createTime' --format='value(name.basename())' | tail -n +2 |
+      while read -r v; do gcloud secrets versions destroy "$v" --secret "$secret" --project "$PROJECT_ID" --quiet; done
+    echo "$sum" > "$UPLOAD_DIR/$c.sha"
+  else
+    echo "WARNING: could not upload $c config to Secret Manager (will retry next run)" >&2
+  fi
+done
+
+echo "WireGuard ready: $PUBLIC_IP:$WG_PORT, clients:$NAMES"

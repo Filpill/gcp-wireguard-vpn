@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>GCloud Wireguard VPN Portal - Devices Registered</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='keys.js') }}" defer></script>
+</head>
+<body>
+{% set user = email.split('@')[0] %}
+{% macro ps1(cmd='', path='~/devices') -%}
+<div class="ps1"><span class="ps1-sym">[</span><span class="ps1-user">{{ user }}</span>@<span class="ps1-host">wg-portal</span> <span class="ps1-path">{{ path }}</span><span class="ps1-sym">]</span> {{ cmd }}</div>
+{%- endmacro %}
+
+{# Hyprland-style desktop: a waybar on top and tiled windows filling the viewport.
+   The focused window (gradient border) is the device view when one is selected. #}
+<div class="desktop">
+  <header class="bar" aria-hidden="true">
+    <div class="bar-left">
+      <span class="ws active">1</span><span class="ws">2</span><span class="ws">3</span>
+    </div>
+    <div class="bar-center">wg-portal &mdash; {{ '~/devices/' ~ selected.name if selected else '~/devices' }}</div>
+    <div class="bar-right">
+      {% if info.region %}<span class="mod mod-region">{{ info.region }}</span>{% endif %}
+      <span class="mod mod-ok">{{ counts.ready }}/{{ devices|length }} ready</span>
+      <span class="mod mod-user">{{ user }}</span>
+      <span class="mod mod-clock" id="clock"></span>
+    </div>
+  </header>
+
+  <div class="panes">
+    <!-- Left: device list -->
+    <section class="pane pane-list{{ ' active' if not selected }}" aria-label="Devices">
+      <div class="pane-body">
+        <h1>GCloud Wireguard VPN Portal - Devices Registered</h1>
+
+        {{ ps1('wg-portal devices --mine') }}
+
+        {% if devices %}
+        <div class="out dim gap">{{ devices|length }} device{{ '' if devices|length == 1 else 's' }} registered &middot; select one (or use ↑/↓, j/k)</div>
+        <ul class="devices" id="devices">
+          {% for d in devices %}
+          {% set is_sel = selected and selected.name == d.name %}
+          <li>
+            {# Clicking the selected device again deselects it. #}
+            <a class="dev dev-{{ d.state }}{{ ' selected' if is_sel }}" href="{{ './' if is_sel else '?d=' ~ d.name }}"{% if is_sel %} aria-current="true" title="Click again to deselect"{% endif %}>
+              <span class="caret" aria-hidden="true">{{ '>' if is_sel else ' ' }}</span>
+              <span class="tag">[{{ d.state|upper }}]</span>
+              <span class="name">{{ d.name }}</span>
+              <span class="ip">{{ d.ip }}</span>
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <div class="out err">wg-portal: no devices registered to {{ email }}</div>
+        <div class="out dim">hint: ask the VPN admin to add you to clients.json</div>
+        {% endif %}
+
+      </div>
+    </section>
+
+    <!-- Right: selected device and its QR code -->
+    <section class="pane pane-view{{ ' active' if selected }}" id="view" aria-label="Selected device">
+      <div class="pane-body">
+        {% if not selected %}
+          {{ ps1('wg-portal show', '~/devices') }}
+          <div class="out err">wg-portal show: no device selected</div>
+          <div class="out dim">pick a device on the left to see its config and QR code</div>
+        {% else %}
+          {% set d = selected %}
+          {{ ps1('wg-portal show ' ~ d.name ~ (' --qr' if d.state == 'ready' else ''), '~/devices') }}
+
+          <dl class="kv">
+            <div><dt>device</dt><dd class="name">{{ d.name }}</dd></div>
+            <div><dt>status</dt><dd class="dev-{{ d.state }}"><span class="tag">[{{ d.state|upper }}]</span></dd></div>
+            <div><dt>address</dt><dd>{{ d.ip }}/32</dd></div>
+          </dl>
+
+          {% if d.state == 'pending' %}
+            <div class="out warn">config not generated yet, retry in a minute<span class="dots" aria-hidden="true"></span></div>
+          {% else %}
+            <div class="actions">
+              <a class="btn btn-primary" href="device/{{ d.name }}/conf">&darr; download {{ d.name }}.conf</a>
+              <a class="btn" href="./">&times; close</a>
+            </div>
+
+            <div class="qr-frame">
+              <div class="qr-label" aria-hidden="true">-----BEGIN WIREGUARD QR-----</div>
+              <div class="qr"><img src="device/{{ d.name }}/qr.svg" alt="WireGuard QR code for {{ d.name }}"></div>
+              <div class="qr-label" aria-hidden="true">------END WIREGUARD QR------</div>
+              <div class="dim center">WireGuard app: + &rarr; Scan from QR code. Treat this like a password.</div>
+            </div>
+
+            {% include "_setup.html" %}
+          {% endif %}
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Bottom left: neofetch-style VPN details -->
+    <section class="pane pane-fetch" aria-label="VPN details">
+      <div class="pane-body">
+        {{ ps1('wgfetch', '~') }}
+        <div class="fetch">
+{# WireGuard logo, rendered with the asciify engine (shape-matched glyphs) by
+   portal/tools/make-logo.sh: r = red circle, w = white dragon. #}
+{% raw %}<pre class="logo" aria-hidden="true">                    <span class="r">._.____....</span>
+              <span class="r">...:::::c</span><span class="w">gQQQQQqg</span><span class="r">;:::..</span>
+           <span class="r">.:::::::{g</span><span class="w">gg</span><span class="r">_j</span><span class="w">QQQQQQMQ</span><span class="r">{{{;::..</span>
+         <span class="r">.:::::::::{7</span><span class="w">MQQQQQQQQQQQMMMMQ</span><span class="r">):::.</span>
+       <span class="r">.::::::::::::{j</span><span class="w">QQQQQQQMMMMmmq</span><span class="r">r:::::::.</span>
+     <span class="r">.:::::::::::::d</span><span class="w">MMMQQQQQQ</span><span class="r">;::::::::::::::::</span>
+    <span class="r">.::::::::::::::::]</span><span class="w">gMMQQQQQq</span><span class="r">;:::::::::::::::</span>
+   <span class="r">.:::::::::::::::::::::7</span><span class="w">MQQQQQQg</span><span class="r">;:::::::::::::</span>
+   <span class="r">:::::::::::::::{</span><span class="w">gqqqqqqg</span><span class="r">2</span><span class="w">WMQQQQQp</span><span class="r">:::::::::::::</span>
+  <span class="r">.::::::::::::{g</span><span class="w">QQQQQQQQQQQQQMQQQQQQ</span><span class="r">::::::::::::.</span>
+  <span class="r">::::::::::::]</span><span class="w">QQQQQQQQQQQQQQQQJMQQQQ</span><span class="r">[::::::::::::</span>
+ <span class="r">.:::::::::::]</span><span class="w">QQQQQET</span><span class="r">777V</span><span class="w">MQQQQQQdQQQQL</span><span class="r">::::::::::::</span>
+ <span class="r">::::::::::::</span><span class="w">dQQQQE</span><span class="r">1::::::3</span><span class="w">QQQQFdQQQQ</span><span class="r">l::::::::::::.</span>
+ <span class="r">::::::::::::</span><span class="w">QQQQQL</span><span class="r">::::::::</span><span class="w">QQQ#</span><span class="r">g</span><span class="w">QQQQE</span><span class="r">!::::::::::::`</span>
+ <span class="r">::::::::::::</span><span class="w">dQQQQQ</span><span class="r">)::::::]</span><span class="w">QMfgQQQQE</span><span class="r">l:::::::::::::`</span>
+ <span class="r">::::::::::::J</span><span class="w">MQQQQQg</span><span class="r">{)::j</span><span class="w">EQqQQQQQE</span><span class="r">l::::::::::::::`</span>
+ <span class="r">:::::::::::::J</span><span class="w">MQQQQMfQqQQQQQQQQEf</span><span class="r">1:::::::::::::::</span>
+ <span class="r">.:::::::::::::{</span><span class="w">WMEQqQQQQQQQQMEQqQq</span><span class="r">)::::::::::::::</span>
+  <span class="r">::::::::::::{</span><span class="w">gq</span><span class="r">y</span><span class="w">gQQQQQQM#T</span><span class="r">Q</span><span class="w">qQQQQQQ</span><span class="r">;::::::::::::`</span>
+  <span class="r">::::::::::g</span><span class="w">QQQEgQQQQQf</span><span class="r">1::::{7</span><span class="w">MQQQQQ</span><span class="r">::::::::::::</span>
+   <span class="r">::::::::</span><span class="w">gQQMMLQQQQQF</span><span class="r">::::::::/</span><span class="w">MQQQQ</span><span class="r">[::::::::::`</span>
+    <span class="r">::::::J</span><span class="w">T</span><span class="r">71::]</span><span class="w">QQQQQ</span><span class="r">1:::::::::</span><span class="w">dQQQQL</span><span class="r">:::::::::`</span>
+     <span class="r">::::::::::::</span><span class="w">MQQQQL</span><span class="r">::::::::]</span><span class="w">QQQQQ</span><span class="r">l::::::::`</span>
+      <span class="r">'::::::::::d</span><span class="w">QQQQQp</span><span class="r">;::::{g</span><span class="w">QQQQQE</span><span class="r">)::::::'</span>
+        <span class="r">':::::::::</span><span class="w">9QQQQQQQQqQQQQQQQ#</span><span class="r">1::::::`</span>
+          <span class="r">'::::::::7</span><span class="w">MQQQQQQQQQQQQM</span><span class="r">f:::::'</span>
+             <span class="r">''&lt;:::::7</span><span class="w">9MMQQQQMM#</span><span class="r">T)::''</span>
+                    <span class="r">'''''^""^'''</span></pre>{% endraw %}
+          <dl class="facts">
+            <div class="fact-title"><span class="ps1-user">{{ user }}</span>@<span class="ps1-host">wg-portal</span></div>
+            <div class="fact-rule" aria-hidden="true">{{ '-' * ((user ~ '@wg-portal')|length) }}</div>
+            <div><dt>User</dt><dd>{{ email }}</dd></div>
+            <div><dt>VPN</dt><dd>WireGuard on Google Cloud</dd></div>
+            {% if info.region %}<div><dt>Region</dt><dd>{{ info.region }}</dd></div>{% endif %}
+            {% if info.host %}<div><dt>Host</dt><dd>{{ info.host }}</dd></div>{% endif %}
+            {% if info.subnet %}<div><dt>Tunnel</dt><dd>{{ info.subnet }}</dd></div>{% endif %}
+            {% if info.dns %}<div><dt>DNS</dt><dd>{{ info.dns }}</dd></div>{% endif %}
+            <div><dt>Auth</dt><dd>Google IAP</dd></div>
+            <div><dt>Devices</dt><dd>{{ devices|length }} (<span class="c-green">{{ counts.ready }} ready</span>, <span class="c-gold">{{ counts.pending }} pending</span>)</dd></div>
+            <div class="swatches" aria-hidden="true">{% for c in ['s0','s1','s2','s3','s4','s5','s6','s7'] %}<span class="{{ c }}"></span>{% endfor %}</div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+</div>
+</body>
+</html>

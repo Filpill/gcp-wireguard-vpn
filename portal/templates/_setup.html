@@ -1,0 +1,63 @@
+{# Setup guide for the selected device. Expects: d (device), os, oses, ps1().
+   Linux interface names are limited to 15 characters, and NetworkManager
+   name the interface after the file, so long device names get a shorter file name. #}
+{% set file = d.name ~ '.conf' %}
+{% set iface = d.name[:15] %}
+{% set short = iface != d.name %}
+
+<div class="setup">
+  {{ ps1('wg-portal setup ' ~ d.name ~ ' --os ' ~ os, '~/devices') }}
+
+  <nav class="os-tabs" aria-label="Operating system">
+    {% for key, label in oses.items() %}
+      <a class="os-tab{{ ' active' if key == os }}" href="?d={{ d.name }}&amp;os={{ key }}"{% if key == os %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if os == 'linux' %}
+    <div class="step-title">NetworkManager (most desktops)</div>
+    <ol class="steps">
+      <li>Download <code>{{ file }}</code> with the button above.</li>
+      {% if short %}<li>Linux interface names are max 15 characters, so rename it:
+        <pre class="cmd">mv ~/Downloads/{{ file }} ~/Downloads/{{ iface }}.conf</pre></li>{% endif %}
+      <li>Import and connect:
+        <pre class="cmd">nmcli connection import type wireguard file ~/Downloads/{{ iface }}.conf
+nmcli connection up {{ iface }}</pre></li>
+      <li>It then shows under VPN in your network menu. Disconnect with <code>nmcli connection down {{ iface }}</code>.</li>
+    </ol>
+
+  {% elif os == 'macos' %}
+    <ol class="steps">
+      <li>Install <strong>WireGuard</strong> from the Mac App Store.</li>
+      <li>Download <code>{{ file }}</code> with the button above.</li>
+      <li>In WireGuard: <strong>Import tunnel(s) from file…</strong> and pick <code>~/Downloads/{{ file }}</code>. Allow the VPN configuration when macOS asks.</li>
+      <li>Select the tunnel and click <strong>Activate</strong>. It also appears in the menu bar icon.</li>
+    </ol>
+
+  {% elif os == 'windows' %}
+    <ol class="steps">
+      <li>Install <strong>WireGuard for Windows</strong> from <code>wireguard.com/install</code>.</li>
+      <li>Download <code>{{ file }}</code> with the button above.</li>
+      <li>In WireGuard: <strong>Import tunnel(s) from file</strong> and pick <code>Downloads\{{ file }}</code>.</li>
+      <li>Click <strong>Activate</strong>. It also appears in the system tray icon.</li>
+    </ol>
+
+  {% elif os == 'android' %}
+    <ol class="steps">
+      <li>Install <strong>WireGuard</strong> from the Play Store.</li>
+      <li>From another screen: tap <strong>+</strong> &rarr; <strong>Scan from QR code</strong> and scan the code above.</li>
+      <li>Or on this phone: download <code>{{ file }}</code>, then <strong>+</strong> &rarr; <strong>Import from file or archive</strong>.</li>
+      <li>Name the tunnel, allow the VPN connection request, and switch it on.</li>
+    </ol>
+
+  {% elif os == 'ios' %}
+    <ol class="steps">
+      <li>Install <strong>WireGuard</strong> from the App Store.</li>
+      <li>From another screen: tap <strong>+</strong> &rarr; <strong>Create from QR code</strong> and scan the code above.</li>
+      <li>Or on this phone: download <code>{{ file }}</code>, then <strong>+</strong> &rarr; <strong>Create from file or archive</strong>.</li>
+      <li>Name the tunnel, tap <strong>Allow</strong> to add the VPN configuration, and switch it on.</li>
+    </ol>
+  {% endif %}
+
+  <div class="out dim gap">then: delete the downloaded {{ file }} (it contains your private key), and check <code>ifconfig.co</code> shows the VPN's IP.</div>
+</div>
